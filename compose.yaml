@@ -1,0 +1,27 @@
+# Example: forward RDP and SSH through the Fortinet VPN.
+# Edit the host/username/forwards, then: docker compose up --build
+services:
+  openfortivpn:
+    build:
+      context: .
+    image: ghcr.io/nullsi/openfortivpn-tun:latest
+    # On Windows/Docker Desktop this device is inside the Linux VM,
+    # not a Windows path. If Compose rejects it, replace devices +
+    # cap_add with: privileged: true
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    cap_add:
+      - NET_ADMIN
+    ports:
+      - "127.0.0.1:3389:3389"
+      - "127.0.0.1:2222:2222"
+    environment:
+      PORT_FORWARD1: "3389:10.0.0.1:3389"
+      PORT_FORWARD2: "2222:10.0.0.2:22"
+    command:
+      - fortinet.example.com:8443
+      - --username=foo
+      # - --password=...   # or omit and enter it interactively
+    stdin_open: true
+    tty: true
+    restart: unless-stopped
