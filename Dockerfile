@@ -21,7 +21,10 @@ RUN curl -fLsS "https://github.com/adrienverge/openfortivpn/archive/refs/heads/t
     # io.c includes <net/if_ppp.h> (glibc-only; musl has no such header)
     # when configure finds <linux/if_ppp.h>. The PPP_* constants it
     # needs are in <linux/ppp_defs.h> from linux-headers.
-    && sed -i 's|#include <net/if_ppp.h>|#include <linux/ppp_defs.h>|' src/io.c
+    && sed -i 's|#include <net/if_ppp.h>|#include <linux/ppp_defs.h>|' src/io.c \
+    # io.c also relied on glibc's net/if_ppp.h transitively providing
+    # ioctl()/SIOCADDRT/struct rtentry; include them explicitly.
+    && sed -i 's|#include <string.h>|#include <string.h>\n#include <sys/ioctl.h>\n#include <net/route.h>|' src/io.c
 RUN aclocal && autoconf && automake --add-missing
 RUN ./configure --prefix=/usr --sysconfdir=/etc
 RUN make V=1
