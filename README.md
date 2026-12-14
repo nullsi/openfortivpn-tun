@@ -60,6 +60,79 @@ Or with Docker Compose — edit `compose.yaml`, then:
 docker compose up --build
 ```
 
+## Examples
+
+### Expose a remote RDP service
+
+```sh
+docker run --rm -it \
+    --device=/dev/net/tun \
+    --cap-add=NET_ADMIN \
+    -p 127.0.0.1:3389:3389 \
+    -e PORT_FORWARD="3389:10.0.0.1:3389" \
+    ghcr.io/nullsi/openfortivpn-tun:latest \
+    fortinet.example.com:8443 \
+    --username=foo
+```
+
+Once connected, `rdp://127.0.0.1` will be accessible. Omit
+`--password=...` as above and you will be prompted for it; add
+`--otp=...` or `--realm=...` if your server requires them.
+
+### Expose 2 remote services (RDP, SSH)
+
+```sh
+docker run --rm -it \
+    --device=/dev/net/tun \
+    --cap-add=NET_ADMIN \
+    -p 127.0.0.1:3389:1111 \
+    -e PORT_FORWARD1="1111:10.0.0.1:3389" \
+    -p 127.0.0.1:2222:2222 \
+    -e PORT_FORWARD2="2222:10.0.0.2:22" \
+    ghcr.io/nullsi/openfortivpn-tun:latest \
+    fortinet.example.com:8443 \
+    --username=foo
+```
+
+Once connected, `rdp://localhost:3389` and `ssh -p 2222 localhost`
+will both be accessible.
+
+### Use both a config file and command-line parameters
+
+Contents of `./config`:
+
+```txt
+host = fortinet.example.com
+port = 8443
+username = foo
+```
+
+```sh
+docker run --rm -it \
+    --device=/dev/net/tun \
+    --cap-add=NET_ADMIN \
+    -p "127.0.0.1:1111:1111" \
+    -e PORT_FORWARD="1111:10.0.0.1:3389" \
+    -v "$(pwd)/config:/etc/openfortivpn/config" \
+    ghcr.io/nullsi/openfortivpn-tun:latest
+```
+
+### Running on Windows / macOS with Docker Desktop
+
+Docker Desktop runs containers in a Linux VM, so `/dev/net/tun` refers
+to the VM's device, not a host path. If passing the device through is
+rejected, use `--privileged` instead:
+
+```sh
+docker run --rm -it \
+    --privileged \
+    -p "127.0.0.1:1111:1111" \
+    -e PORT_FORWARD="1111:10.0.0.1:3389" \
+    ghcr.io/nullsi/openfortivpn-tun:latest \
+    fortinet.example.com:8443 \
+    --username=foo
+```
+
 Notes:
 
 * The host kernel needs the `tun` module (`/dev/net/tun` present).
