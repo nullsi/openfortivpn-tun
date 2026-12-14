@@ -13,17 +13,19 @@ RUN apk add --no-cache \
         linux-headers \
         openssl-dev \
         ca-certificates \
-        curl \
-    && mkdir -p /usr/src/openfortivpn \
-    && cd /usr/src/openfortivpn \
-    && curl -Ls "https://github.com/adrienverge/openfortivpn/archive/refs/heads/tun.tar.gz" \
+        curl
+
+WORKDIR /usr/src/openfortivpn
+RUN curl -fLsS "https://github.com/adrienverge/openfortivpn/archive/refs/heads/tun.tar.gz" \
         | tar xz --strip-components 1 \
-    && aclocal \
-    && autoconf \
-    && automake --add-missing \
-    && ./configure --prefix=/usr --sysconfdir=/etc \
-    && make \
-    && make install DESTDIR=/out
+    # io.c includes <net/if_ppp.h> (glibc-only; musl has no such header)
+    # when configure finds <linux/if_ppp.h>. The PPP_* constants it
+    # needs are in <linux/ppp_defs.h> from linux-headers.
+    && sed -i 's|#include <net/if_ppp.h>|#include <linux/ppp_defs.h>|' src/io.c
+RUN aclocal && autoconf && automake --add-missing
+RUN ./configure --prefix=/usr --sysconfdir=/etc
+RUN make V=1
+RUN make install DESTDIR=/out
 
 FROM alpine:latest
 

@@ -26,7 +26,13 @@ start with `PORT_FORWARD` (or `REMOTE_ADDR`), each one of:
 
 * `REMOTE_HOST:REMOTE_PORT` (local port defaults to 1111)
 * `LOCAL_PORT:REMOTE_HOST:REMOTE_PORT`
-* `PROTOCOL:LOCAL_PORT:REMOTE_HOST:REMOTE_PORT` (`tcp` default, or `udp`)
+* `PROTOCOL:REMOTE_HOST:REMOTE_PORT` (local port defaults to 1111)
+* `PROTOCOL:LOCAL_PORT:REMOTE_HOST:REMOTE_PORT` (`tcp` default, or `udp`;
+  UDP forwards are IPv4)
+
+An unrecognized value, a port outside 1–65535, or two forwards on the
+same local port is a startup error — the container exits instead of
+coming up with a forward silently missing.
 
 openfortivpn options are passed as container arguments (or mount a config
 at `/etc/openfortivpn/config`). `--tun=1` is added automatically unless
