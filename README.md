@@ -145,7 +145,7 @@ Notes:
   early fail and can simply be retried. Hostnames are resolved per
   connection, i.e. through the VPN once it is up.
 
-## Acknowledgements
+## Credits
 
 This image is based on the work of:
 
