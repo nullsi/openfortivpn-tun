@@ -3,6 +3,11 @@ name: Build and publish image
 on:
   push:
     branches: [main]
+    tags: ["v*"]
+  schedule:
+    # Daily rebuild so a new Alpine release is picked up even
+    # without a push (alpine:latest in both Dockerfile stages).
+    - cron: "17 3 * * *"
   workflow_dispatch:
 
 permissions:
@@ -25,6 +30,30 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # Current Alpine release behind alpine:latest, e.g. 3.23.2,
+      # so the image can be tagged with the Alpine version it uses.
+      - id: alpine
+        run: |
+          version=$(curl -fsSL "https://hub.docker.com/v2/repositories/library/alpine/tags?page_size=100" \
+            | jq -r '[.results[].name | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))] | sort_by(split(".") | map(tonumber)) | last')
+          echo "Alpine latest: $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # Image tags: latest (main/schedule), alpine-<version> tracking
+      # the Alpine release, the version tag on v* pushes (v1.2.3 also
+      # yields 1.2 and 1), and the commit SHA.
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value=alpine-${{ steps.alpine.outputs.version }}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}
+            type=sha,format=long
+
       - uses: docker/build-push-action@v6
         with:
           context: .
@@ -32,6 +61,5 @@ jobs:
           push: true
           provenance: false
           sbom: false
-          tags: |
-            ghcr.io/${{ github.repository }}:latest
-            ghcr.io/${{ github.repository }}:${{ github.sha }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
