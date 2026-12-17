@@ -37,6 +37,12 @@ jobs:
           version=$(curl -fsSL "https://hub.docker.com/v2/repositories/library/alpine/tags?page_size=100" \
             | jq -r '[.results[].name | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))] | sort_by(split(".") | map(tonumber)) | last')
           echo "Alpine latest: $version"
+          # Never publish an alpine-null/alpine- tag if the query
+          # above stops matching; fail the run instead.
+          case "$version" in
+            [0-9]*.[0-9]*.[0-9]*) ;;
+            *) echo "could not resolve Alpine version" >&2; exit 1 ;;
+          esac
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       # Image tags: latest (main/schedule), alpine-<version> tracking
@@ -53,6 +59,46 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
             type=semver,pattern={{major}}
             type=sha,format=long
+
+      # Smoke-test each arch before anything is published: the daily
+      # rebuild tracks moving inputs (alpine:latest, tun branch head),
+      # so a build that compiles can still ship a binary that does not
+      # run, has lost --tun, or an entrypoint/socat that no longer
+      # starts. The publish step below reuses these cached layers.
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: openfortivpn-tun:smoke-amd64
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/arm64
+          load: true
+          tags: openfortivpn-tun:smoke-arm64
+
+      - name: Smoke test
+        run: |
+          for arch in amd64 arm64; do
+            image="openfortivpn-tun:smoke-$arch"
+            # Entrypoint starts the UDP forward, then --help must
+            # exit 0 and still document --tun.
+            docker run --rm --platform "linux/$arch" \
+              -e PORT_FORWARD=udp:127.0.0.1:8443 "$image" --help \
+              | tee "/tmp/help-$arch.txt"
+            grep -q -- '--tun' "/tmp/help-$arch.txt"
+            # A malformed forward is a startup error, never ignored.
+            if docker run --rm --platform "linux/$arch" \
+                -e PORT_FORWARD=bad "$image" --help; then
+              echo "malformed PORT_FORWARD was accepted ($arch)" >&2
+              exit 1
+            fi
+            # TUN only: no pppd may creep back in via dependencies.
+            docker run --rm --platform "linux/$arch" \
+              --entrypoint sh "$image" -c '! command -v pppd'
+          done
 
       - uses: docker/build-push-action@v6
         with:
