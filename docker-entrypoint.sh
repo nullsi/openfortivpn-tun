@@ -142,4 +142,41 @@ if [ -z "$tun_set" ]; then
   set -- "$@" --tun=1
 fi
 
-exec openfortivpn "$@"
+# Supervise both openfortivpn and the socat listeners: a listener that
+# dies after the startup check above must not leave the container
+# looking healthy with a dead forward. Exit (non-zero if a listener
+# died) so the restart policy brings the whole thing back.
+# A dead child can linger as a zombie, and kill -0 succeeds on a
+# zombie, so check the /proc state too.
+alive() {
+  [ -d "/proc/$1" ] || return 1
+  [ "$(cut -d' ' -f3 "/proc/$1/stat" 2>/dev/null)" != "Z" ]
+}
+
+kill_listeners() {
+  for entry in $pids; do
+    kill "${entry%%:*}" 2>/dev/null
+  done
+}
+
+openfortivpn "$@" &
+vpn_pid=$!
+trap 'kill -TERM "$vpn_pid" 2>/dev/null' TERM INT
+
+while alive "$vpn_pid"; do
+  for entry in $pids; do
+    if ! alive "${entry%%:*}"; then
+      echo "docker-entrypoint: socat for the ${entry#*:} forward died; exiting" >&2
+      kill -TERM "$vpn_pid" 2>/dev/null
+      wait "$vpn_pid" 2>/dev/null
+      kill_listeners
+      exit 1
+    fi
+  done
+  sleep 2
+done
+
+wait "$vpn_pid"
+status=$?
+kill_listeners
+exit "$status"
