@@ -5,8 +5,9 @@ on:
     branches: [main]
     tags: ["v*"]
   schedule:
-    # Daily rebuild so a new Alpine release is picked up even
-    # without a push (alpine:latest in both Dockerfile stages).
+    # Daily check so a new Alpine release or tun-branch commit is
+    # picked up even without a push. The check step below skips the
+    # build when nothing changed.
     - cron: "17 3 * * *"
   workflow_dispatch:
 
@@ -20,8 +21,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: docker/setup-qemu-action@v3
-
       - uses: docker/setup-buildx-action@v3
 
       - uses: docker/login-action@v3
@@ -30,9 +29,47 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # Fingerprint the moving inputs (alpine:latest digest, tun
+      # branch head) and, on scheduled runs, compare them plus this
+      # repo's commit against the labels stamped on the published
+      # latest image. If all three match, nothing would change, so
+      # skip the build. Pushes, tags and manual runs always build.
+      # The first
+      # run after this change builds once to stamp the labels.
+      - id: check
+        env:
+          EVENT: ${{ github.event_name }}
+          SHA: ${{ github.sha }}
+          IMAGE: ghcr.io/${{ github.repository }}:latest
+        run: |
+          tun=$(git ls-remote https://github.com/adrienverge/openfortivpn.git refs/heads/tun | cut -f1)
+          docker pull -q alpine:latest >/dev/null
+          alpine_digest=$(docker inspect --format '{{index .RepoDigests 0}}' alpine:latest)
+          alpine_digest=${alpine_digest##*@}
+          echo "tun head: $tun"
+          echo "alpine:latest digest: $alpine_digest"
+          echo "tun=$tun" >> "$GITHUB_OUTPUT"
+          echo "alpine_digest=$alpine_digest" >> "$GITHUB_OUTPUT"
+          build=true
+          if [ "$EVENT" = schedule ] \
+             && docker pull -q "$IMAGE" >/dev/null 2>&1; then
+            label() { docker inspect --format "{{ index .Config.Labels \"$1\" }}" "$IMAGE"; }
+            if [ "$(label org.opencontainers.image.revision)" = "$SHA" ] \
+               && [ "$(label io.github.nullsi.alpine-digest)" = "$alpine_digest" ] \
+               && [ "$(label io.github.nullsi.openfortivpn-tun-commit)" = "$tun" ]; then
+              build=false
+              echo "Nothing changed since the published image; skipping build."
+            fi
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+
+      - if: steps.check.outputs.build == 'true'
+        uses: docker/setup-qemu-action@v3
+
       # Current Alpine release behind alpine:latest, e.g. 3.23.2,
       # so the image can be tagged with the Alpine version it uses.
       - id: alpine
+        if: steps.check.outputs.build == 'true'
         run: |
           version=$(curl -fsSL "https://hub.docker.com/v2/repositories/library/alpine/tags?page_size=100" \
             | jq -r '[.results[].name | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))] | sort_by(split(".") | map(tonumber)) | last')
@@ -49,6 +86,7 @@ jobs:
       # the Alpine release, the version tag on v* pushes (v1.2.3 also
       # yields 1.2 and 1), and the commit SHA.
       - id: meta
+        if: steps.check.outputs.build == 'true'
         uses: docker/metadata-action@v5
         with:
           images: ghcr.io/${{ github.repository }}
@@ -65,14 +103,16 @@ jobs:
       # so a build that compiles can still ship a binary that does not
       # run, has lost --tun, or an entrypoint/socat that no longer
       # starts. The publish step below reuses these cached layers.
-      - uses: docker/build-push-action@v6
+      - if: steps.check.outputs.build == 'true'
+        uses: docker/build-push-action@v6
         with:
           context: .
           platforms: linux/amd64
           load: true
           tags: openfortivpn-tun:smoke-amd64
 
-      - uses: docker/build-push-action@v6
+      - if: steps.check.outputs.build == 'true'
+        uses: docker/build-push-action@v6
         with:
           context: .
           platforms: linux/arm64
@@ -80,6 +120,7 @@ jobs:
           tags: openfortivpn-tun:smoke-arm64
 
       - name: Smoke test
+        if: steps.check.outputs.build == 'true'
         run: |
           for arch in amd64 arm64; do
             image="openfortivpn-tun:smoke-$arch"
@@ -100,7 +141,8 @@ jobs:
               --entrypoint sh "$image" -c '! command -v pppd'
           done
 
-      - uses: docker/build-push-action@v6
+      - if: steps.check.outputs.build == 'true'
+        uses: docker/build-push-action@v6
         with:
           context: .
           platforms: linux/amd64,linux/arm64
@@ -108,4 +150,7 @@ jobs:
           provenance: false
           sbom: false
           tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+          labels: |
+            ${{ steps.meta.outputs.labels }}
+            io.github.nullsi.alpine-digest=${{ steps.check.outputs.alpine_digest }}
+            io.github.nullsi.openfortivpn-tun-commit=${{ steps.check.outputs.tun }}
